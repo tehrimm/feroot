@@ -262,7 +262,12 @@ def _decode_boolean(node: DerNode) -> bool:
     _expect_universal(node, _TAG_BOOLEAN, constructed=False)
     if len(node.value) != 1:
         raise Asn1Error("Invalid BOOLEAN length in DER")
-    return node.value[0] != 0
+    b = node.value[0]
+    if b == 0x00:
+        return False
+    if b == 0xFF:
+        return True
+    raise Asn1Error(f"Non-canonical BOOLEAN value in DER: 0x{b:02x}")
 
 
 def _decode_integer(node: DerNode) -> int:
@@ -318,9 +323,12 @@ def _decode_bit_string(node: DerNode) -> tuple[int, bytes]:
     unused_bits = node.value[0]
     if unused_bits > 7:
         raise Asn1Error(f"Invalid unused bits in BIT STRING: {unused_bits}")
-    if len(node.value) == 1 and unused_bits != 0:
+    content = node.value[1:]
+    if not content and unused_bits != 0:
         raise Asn1Error("Non-zero unused bits in empty BIT STRING")
-    return unused_bits, node.value[1:]
+    if unused_bits and (content[-1] & ((1 << unused_bits) - 1)) != 0:
+        raise Asn1Error("Non-zero padding bits in DER BIT STRING")
+    return unused_bits, content
 
 
 def _decode_octet_string(node: DerNode) -> bytes:
@@ -568,12 +576,18 @@ def parse_certificate(der_bytes: bytes) -> ParsedCertificate:
     idx += 6
     extensions: dict[str, ParsedExtension] = {}
     seen_opt_tags: set[int] = set()
+    last_opt_tag = 0
     while idx < len(tbs_children):
         opt = tbs_children[idx]
         if opt.tag_class != 2 or opt.tag_num not in (1, 2, 3):
             raise Asn1Error(f"Unexpected trailing field in TBSCertificate: class={opt.tag_class} tag={opt.tag_num}")
         if opt.tag_num in seen_opt_tags:
             raise Asn1Error(f"Duplicate optional tag [{opt.tag_num}] in TBSCertificate")
+        if opt.tag_num < last_opt_tag:
+            raise Asn1Error(
+                f"Out-of-order optional tag [{opt.tag_num}] after [{last_opt_tag}] in TBSCertificate"
+            )
+        last_opt_tag = opt.tag_num
         seen_opt_tags.add(opt.tag_num)
         if opt.tag_num == 3:
             if not opt.constructed:

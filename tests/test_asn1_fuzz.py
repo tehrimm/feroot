@@ -14,6 +14,9 @@ from feroot.asn1 import (
     OID_SAN,
     OID_SKI,
     ParsedCertificate,
+    _decode_bit_string,
+    _decode_boolean,
+    _parse_single,
     load_cert_ders,
     parse_certificate,
     pem_to_ders,
@@ -193,6 +196,48 @@ class TestAsn1Fuzz(unittest.TestCase):
             with self.subTest(prefix=payload[:8].hex(), length=len(payload)):
                 with self.assertRaises(Asn1Error):
                     parse_certificate(payload)
+
+    def test_non_canonical_der_boolean_bit_string_and_optional_tag_order(self) -> None:
+        # Non-canonical DER BOOLEAN values (only 0x00 and 0xFF are valid per X.690 §11.1)
+        self.assertFalse(_decode_boolean(_parse_single(_tlv(0x01, b"\x00"))))
+        self.assertTrue(_decode_boolean(_parse_single(_tlv(0x01, b"\xff"))))
+        for bad_bool in (b"\x01", b"\x42", b"\x7f"):
+            with self.subTest(bad_bool=bad_bool.hex()):
+                with self.assertRaisesRegex(Asn1Error, "Non-canonical BOOLEAN"):
+                    _decode_boolean(_parse_single(_tlv(0x01, bad_bool)))
+
+        # Non-zero padding bits in DER BIT STRING (X.690 §11.2.1)
+        self.assertEqual(_decode_bit_string(_parse_single(_tlv(0x03, b"\x07\x80"))), (7, b"\x80"))
+        for bad_bs in (b"\x04\x0f", b"\x01\x01", b"\x07\x81"):
+            with self.subTest(bad_bit_string=bad_bs.hex()):
+                with self.assertRaisesRegex(Asn1Error, "Non-zero padding bits"):
+                    _decode_bit_string(_parse_single(_tlv(0x03, bad_bs)))
+
+        # TBSCertificate optional fields [1], [2], [3] must be in ascending tag order
+        alg_id = _seq(_encode_oid("2.16.840.1.101.3.4.3.18"))
+        name = _build_name("order-test", "feroot")
+        base_tbs = (
+            _tlv(0xA0, _tlv(0x02, b"\x02")),
+            _tlv(0x02, b"\x01"),
+            alg_id,
+            name,
+            _seq(_tlv(0x17, b"260101000000Z"), _tlv(0x18, b"20500101000000Z")),
+            name,
+            _seq(alg_id, _tlv(0x03, b"\x00\x01")),
+        )
+        # Valid ascending order: [1], [2], [3]
+        valid_cert = _seq(_seq(*base_tbs, _tlv(0x81, b"\x00"), _tlv(0x82, b"\x00"), _tlv(0xA3, _seq())), alg_id, _tlv(0x03, b"\x00\x01"))
+        self.assertEqual(parse_certificate(valid_cert).version, 2)
+
+        # Out-of-order: [3] before [1]
+        out_of_order_cert = _seq(_seq(*base_tbs, _tlv(0xA3, _seq()), _tlv(0x81, b"\x00")), alg_id, _tlv(0x03, b"\x00\x01"))
+        with self.assertRaisesRegex(Asn1Error, "Out-of-order optional tag"):
+            parse_certificate(out_of_order_cert)
+
+        # Non-contiguous duplicate: [1], [3], [1] (caught by order check)
+        dup_cert = _seq(_seq(*base_tbs, _tlv(0x81, b"\x00"), _tlv(0xA3, _seq()), _tlv(0x81, b"\x00")), alg_id, _tlv(0x03, b"\x00\x01"))
+        with self.assertRaises(Asn1Error):
+            parse_certificate(dup_cert)
 
     def test_malformed_pem_fuzz(self) -> None:
         rng = random.Random(0xBEEF42)
