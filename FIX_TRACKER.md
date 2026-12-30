@@ -6,8 +6,8 @@ Running log of changes made, issues fixed, and remaining items to tally and veri
 
 | Status | Count |
 | --- | ---: |
-| Fixed & Verified | 1 |
-| Remaining (Open) | 11 |
+| Fixed & Verified | 2 |
+| Remaining (Open) | 10 |
 | Pending Verification | 0 |
 | **Total Tracked** | **12** |
 
@@ -16,13 +16,13 @@ Running log of changes made, issues fixed, and remaining items to tally and veri
 | ID | Issue | Location | Change Made | Verification | Status |
 | --- | --- | --- | --- | --- | --- |
 | FIX-001 | Stray ` bnnm` prefix before `from __future__ import annotations` caused 3 `invalid-syntax` errors in `ruff` (`1:1` unexpected indentation, `1:11` and `1:22` statement separator errors) | `tests/test_pki.py:1` | Removed leading ` bnnm` so line 1 reads `from __future__ import annotations` | `python -m ruff check --select E,F,W,B --ignore E501 feroot tests` exited with `0` (`All checks passed!`) | Fixed & Verified |
+| ISS-002 | `_decode_basic_constraints` accepted `pathlen` without `cA=TRUE` (e.g. `SEQUENCE { INTEGER 0 }` or `SEQUENCE { BOOLEAN FALSE, INTEGER 0 }`), contrary to RFC 5280 §4.2.1.9 | `feroot/asn1.py:428` (`tests/test_asn1_fuzz.py:243`) | Added `if pathlen is not None and not is_ca: raise Asn1Error("pathLenConstraint in BasicConstraints requires cA=TRUE")` in `_decode_basic_constraints`; left explicit `BOOLEAN FALSE` (without `pathlen`) accepted for compatibility with existing test fixture (`tests/test_asn1_fuzz.py:103`). Added `test_basic_constraints_pathlen_requires_ca_true` covering valid and invalid cases. | `ruff` (CI rules) passed, `mypy feroot tests` passed (12 files), `tests.test_asn1_fuzz` passed (7 tests), `tests.test_pki` passed (24 tests) | Fixed & Verified |
 
 ## Remaining Issues
 
 | ID | Issue | Location | Planned Fix | Status |
 | --- | --- | --- | --- | --- |
 | ISS-001 | `der_to_pem` uses `base64.encodebytes` (76-char lines) instead of RFC 7468 64-char PEM line wrapping | `feroot/asn1.py:155` | Wrap base64 output at 64 characters per line | Open |
-| ISS-002 | `_decode_basic_constraints` accepts `pathlen` without `cA=TRUE` (e.g. `SEQUENCE { INTEGER 0 }`), contrary to RFC 5280 §4.2.1.9 | `feroot/asn1.py:428` | Reject `BasicConstraints` with `pathlen` present when `is_ca` is `False` (check OpenSSL compatibility for explicit `BOOLEAN FALSE` before rejecting default `FALSE`) | Open |
 | ISS-003 | `_read_tlv` high-tag-number loop has no sub-octet length cap (unlike `_decode_oid`'s 20-octet cap) | `feroot/asn1.py:170` | Cap high-tag-number octets (e.g., reject after 8–10 bytes with `Asn1Error`) | Open |
 | ISS-004 | `_run` and `_run_with_cnf` duplicate ~28 lines of temp-dir/env/subprocess logic; `_run_with_cnf` passes an unused `tmpdir` argument to every caller; `_probe_binary` uses `encoding="ascii"` while `_run*` use `encoding="utf-8"` | `feroot/openssl.py:65`, `feroot/openssl.py:205`, `feroot/openssl.py:232` | Have `_run` delegate to `_run_with_cnf`, drop unused `tmpdir` arg if unneeded, and standardize config encoding to `utf-8` | Open |
 | ISS-005 | `_validate_issuing_ca` checks expiration pre-sign only; slow keygen (e.g., SLH-DSA) near the exact boundary can produce a cert that slightly exceeds parent CA `notAfter` (noted by `# shortcut:` comment) | `feroot/pki.py:383` | Add post-sign `parsed.not_after <= issuer_not_after` check (or clamp/reject) and clean up on failure | Open |

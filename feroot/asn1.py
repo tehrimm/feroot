@@ -444,6 +444,8 @@ def _decode_basic_constraints(ext: ParsedExtension) -> BasicConstraints:
     elif len(children) > 2:
         raise Asn1Error("Too many elements in BasicConstraints")
 
+    if pathlen is not None and not is_ca:
+        raise Asn1Error("pathLenConstraint in BasicConstraints requires cA=TRUE")
     if pathlen is not None and pathlen < 0:
         raise Asn1Error("Negative pathLenConstraint in BasicConstraints")
     return BasicConstraints(is_ca=is_ca, pathlen=pathlen, critical=ext.critical)

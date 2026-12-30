@@ -14,6 +14,8 @@ from feroot.asn1 import (
     OID_SAN,
     OID_SKI,
     ParsedCertificate,
+    ParsedExtension,
+    _decode_basic_constraints,
     _decode_bit_string,
     _decode_boolean,
     _parse_single,
@@ -238,6 +240,33 @@ class TestAsn1Fuzz(unittest.TestCase):
         dup_cert = _seq(_seq(*base_tbs, _tlv(0x81, b"\x00"), _tlv(0xA3, _seq()), _tlv(0x81, b"\x00")), alg_id, _tlv(0x03, b"\x00\x01"))
         with self.assertRaises(Asn1Error):
             parse_certificate(dup_cert)
+
+    def test_basic_constraints_pathlen_requires_ca_true(self) -> None:
+        def decode_bc(body: bytes):
+            ext = ParsedExtension(oid=OID_BASIC_CONSTRAINTS, critical=True, value_bytes=body)
+            return _decode_basic_constraints(ext)
+
+        empty_bc = decode_bc(_seq())
+        self.assertFalse(empty_bc.is_ca)
+        self.assertIsNone(empty_bc.pathlen)
+
+        ca_no_pathlen = decode_bc(_seq(_tlv(0x01, b"\xff")))
+        self.assertTrue(ca_no_pathlen.is_ca)
+        self.assertIsNone(ca_no_pathlen.pathlen)
+
+        ca_with_pathlen = decode_bc(_seq(_tlv(0x01, b"\xff"), _tlv(0x02, b"\x00")))
+        self.assertTrue(ca_with_pathlen.is_ca)
+        self.assertEqual(ca_with_pathlen.pathlen, 0)
+
+        for bad_bc in (
+            _seq(_tlv(0x02, b"\x00")),  # pathLenConstraint with omitted cA (defaults to FALSE)
+            _seq(_tlv(0x01, b"\x00"), _tlv(0x02, b"\x00")),  # pathLenConstraint with explicit cA=FALSE
+        ):
+            with self.subTest(bad_bc=bad_bc.hex()), self.assertRaisesRegex(Asn1Error, "requires cA=TRUE"):
+                decode_bc(bad_bc)
+
+        with self.assertRaisesRegex(Asn1Error, "Negative pathLenConstraint"):
+            decode_bc(_seq(_tlv(0x01, b"\xff"), _tlv(0x02, b"\xff")))
 
     def test_malformed_pem_fuzz(self) -> None:
         rng = random.Random(0xBEEF42)
